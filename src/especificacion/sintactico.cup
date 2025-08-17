@@ -1,0 +1,399 @@
+package tinyc;
+
+import tinyc.nodosAST.*;
+import tinyc.semantico.*;
+import java_cup.runtime.*;
+
+/* Reporte de errores con linea/columna */
+parser code {:
+
+public static void main(String[] args) throws Exception {
+      java_cup.runtime.SymbolFactory sf = new java_cup.runtime.DefaultSymbolFactory();
+      parser parser_obj;
+
+      if (args.length == 0)
+        parser_obj = new parser(new Lexico(new java.io.InputStreamReader(System.in), sf), sf);
+      else
+        parser_obj = new parser(new Lexico(new java.io.InputStreamReader(new java.io.FileInputStream(args[0])), sf), sf);
+
+      parser_obj.parse();
+
+      /* Obtengamos en AST */
+      NodoBase root=parser_obj.action_obj.getASTroot();
+
+      System.out.println();
+      System.out.println("************* IMPRESIoN DEL AST GENERADO *************");
+      System.out.println();
+
+      if (root != null) {
+          Util.imprimirAST(root);
+      } else {
+          System.out.println("<AST vacio>");
+      }
+
+       TablaSimbolos ts = new TablaSimbolos();
+       ts.cargarTabla(root);
+       ts.imprimirTabla();
+      /* Generador.setTablaSimbolos(ts);         */
+      /* Generador.generarCodigoObjeto(root);    */
+}
+
+  @Override
+  public void report_error(String message, Object info) {
+    if (info instanceof ComplexSymbolFactory.ComplexSymbol) {
+      ComplexSymbolFactory.ComplexSymbol s = (ComplexSymbolFactory.ComplexSymbol) info;
+      System.err.println("Error sintactico: " + message + " en " + s.getLeft().getLine() + ":" + s.getLeft().getColumn());
+    } else {
+      System.err.println("Error sintactico: " + message);
+    }
+  }
+:};
+
+action code {:
+  private boolean debug = true;
+  private NodoBase ast = null;
+  private int lineanum = 0;
+
+  /* Debe llamarse luego de parse(), de lo contrario retornara null. */
+  public NodoBase getASTroot() {
+      return ast;
+  }
+:};
+
+/* Simbolos Terminales */
+
+terminal READ;
+terminal WRITE;
+terminal IF;
+terminal THEN;
+terminal ELSE;
+terminal REPEAT;
+terminal UNTIL;
+terminal END;
+terminal VAR;
+terminal FUNCTION;
+terminal RETURN;
+terminal FOR;
+terminal TO;
+terminal DO;
+terminal PLUS;
+terminal MINUS;
+terminal TIMES;
+terminal OVER;
+terminal MOD;
+terminal POW;
+terminal LT;
+terminal LE;
+terminal GT;
+terminal GE;
+terminal EQ;
+terminal NEQ;
+terminal AND;
+terminal OR;
+terminal NOT;
+terminal LPAREN;
+terminal RPAREN;
+terminal LBRACKET;
+terminal RBRACKET;
+terminal LBRACE;
+terminal RBRACE;
+terminal SEMI;
+terminal COMMA;
+terminal ASSIGN;
+terminal String ID;
+terminal String NUM;
+terminal UMINUS;
+
+
+/* Simbolos No Terminales */
+
+non terminal NodoBase  program;
+non terminal NodoBase  stmt_seq;
+non terminal NodoBase  stmt;
+non terminal NodoBase  block;
+non terminal NodoBase  read_stmt;
+non terminal NodoBase  write_stmt;
+non terminal NodoBase  assign_stmt;
+non terminal NodoBase  decl_var;
+non terminal NodoBase  return_stmt;
+non terminal NodoBase  for_stmt;
+non terminal NodoBase  if_stmt;
+non terminal NodoBase  repeat_stmt;
+non terminal NodoBase  opt_else;
+non terminal NodoBase  exp;
+non terminal NodoBase  simple_exp;
+non terminal NodoBase  term;
+non terminal NodoBase  power;
+non terminal NodoBase  function_decl;
+non terminal NodoBase  primary;
+/* Funciones con parametros */
+non terminal java.util.List param_list;
+non terminal NodoParam param;
+
+/* Precedencia de operadores */
+
+precedence left OR;
+precedence left AND;
+precedence right NOT;
+precedence nonassoc LT;
+precedence nonassoc LE;
+precedence nonassoc GT;
+precedence nonassoc GE;
+precedence nonassoc EQ;
+precedence nonassoc NEQ;
+precedence left PLUS;
+precedence left MINUS;
+precedence left TIMES;
+precedence left OVER;
+precedence left MOD;
+precedence right POW;
+precedence right UMINUS;
+
+/* Reglas gramaticales */
+
+program ::= stmt_seq:s EOF
+    {:
+        if (debug) System.out.println("\t --> Regla program (raiz)");
+        ast = s;
+        RESULT = s;
+     :}
+;
+
+/* Secuencia: sentencias separadas por ';' */
+stmt_seq ::=
+      stmt_seq SEMI stmt
+    | stmt
+    ;
+
+/* Sentencias soportadas (acciones se agregaran luego) */
+stmt ::=
+      read_stmt
+    | write_stmt
+    | assign_stmt
+    | decl_var
+    | return_stmt
+    | for_stmt
+    | if_stmt
+    | repeat_stmt
+    | block
+    | function_decl
+    ;
+
+block ::=
+      LBRACE stmt_seq RBRACE
+    | /* vacio */
+    ;
+
+read_stmt ::= READ ID:id
+    {:
+        if (debug) System.out.println("\t --> Regla read_stmt");
+        RESULT = new NodoLeer(new NodoIdentificador(id));
+    :}
+;
+
+write_stmt ::= WRITE exp:e
+    {:
+        if (debug) System.out.println("\t --> Regla write_stmt");
+        RESULT = new NodoEscribir((NodoBase)e);
+    :}
+;
+
+assign_stmt ::= ID:id ASSIGN exp:e
+    {:
+        if (debug) System.out.println("\t --> Regla assign_stmt");
+        RESULT = new NodoAsignacion(new NodoIdentificador(id), (NodoBase)e);
+    :}
+;
+
+/* If con Else opcional */
+if_stmt ::=
+  IF exp:cond THEN stmt_seq:thenPart opt_else:elsePart END
+    {:
+       if (elsePart != null) {
+           if (debug) System.out.println("\t --> Regla if_stmt (if)");
+           RESULT = new NodoIf(cond, thenPart, (NodoBase)elsePart);
+       } else {
+           if (debug) System.out.println("\t --> Regla if_stmt (else)");
+           RESULT = new NodoIf(cond, thenPart);
+       }
+     :}
+;
+
+opt_else ::=
+      ELSE stmt_seq
+    | /* vacio */
+;
+
+repeat_stmt ::= REPEAT stmt_seq:body UNTIL exp:cond
+    {:
+        if (debug) System.out.println("\t --> Regla repeat");
+        RESULT = new NodoRepeat((NodoBase)body, (NodoBase)cond);
+    :}
+;
+
+exp ::=
+      exp:e1 OR exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (a)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.or, (NodoBase)e2);
+        :}
+    | exp:e1 AND exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (b)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.and,(NodoBase)e2);
+        :}
+    | NOT exp:e
+        {:
+            if (debug) System.out.println("\t --> Regla exp (c)");
+            RESULT = new NodoOperacion(tipoOp.not, (NodoBase)e);
+        :}
+    | simple_exp:e1 LT  simple_exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (d)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.menor, (NodoBase)e2);
+        :}
+    | simple_exp:e1 LE  simple_exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (e)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.menorIgual, (NodoBase)e2);
+        :}
+    | simple_exp:e1 GT  simple_exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (f)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.mayor,(NodoBase)e2);
+        :}
+    | simple_exp:e1 GE  simple_exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (g)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.mayorIgual,(NodoBase)e2);
+        :}
+    | simple_exp:e1 EQ  simple_exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (h)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.igual, (NodoBase)e2);
+        :}
+    | simple_exp:e1 NEQ simple_exp:e2
+        {:
+            if (debug) System.out.println("\t --> Regla exp (i)");
+            RESULT = new NodoOperacion((NodoBase)e1, tipoOp.distinto, (NodoBase)e2);
+        :}
+    | simple_exp:e
+        {:
+            if (debug) System.out.println("\t --> Regla exp (j)");
+            RESULT = e;
+        :}
+    ;
+
+decl_var ::= VAR ID:id
+    {:
+        RESULT = new NodoDeclaracion(new NodoIdentificador(id));
+    :}
+;
+
+return_stmt ::= RETURN exp:e
+    {:
+        RESULT = new NodoReturn((NodoBase)e);
+    :}
+;
+
+for_stmt ::= FOR ID:id ASSIGN exp:ini TO exp:fin DO stmt_seq:body END
+  {:
+     RESULT = new NodoFor(new NodoIdentificador(id),
+                          (NodoBase)ini,
+                          (NodoBase)fin,
+                          (NodoBase)body);
+  :}
+;
+
+simple_exp ::=
+      simple_exp:e PLUS term:t
+        {:
+            if (debug) System.out.println("\t --> Regla simple_exp (a)");
+            RESULT = new NodoOperacion((NodoBase)e, tipoOp.mas, (NodoBase)t);
+        :}
+    | simple_exp:e MINUS term:t
+        {:
+            if (debug) System.out.println("\t --> Regla simple_exp (b)");
+            RESULT = new NodoOperacion((NodoBase)e, tipoOp.menos, (NodoBase)t);
+        :}
+    | term:t
+        {:
+            if (debug) System.out.println("\t --> Regla simple_exp (c)");
+            RESULT = t;
+        :}
+    ;
+
+term ::=
+      term:t TIMES power:p
+        {:
+            if (debug) System.out.println("\t --> Regla term (a)");
+            RESULT = new NodoOperacion((NodoBase)t, tipoOp.por, (NodoBase)p);
+        :}
+    | term:t OVER power:p
+        {:
+            if (debug) System.out.println("\t --> Regla term (b)");
+            RESULT = new NodoOperacion((NodoBase)t, tipoOp.entre, (NodoBase)p);
+        :}
+    | term:t MOD power:p
+        {:
+            if (debug) System.out.println("\t --> Regla term (c)");
+            RESULT = new NodoOperacion((NodoBase)t, tipoOp.mod, (NodoBase)p);
+        :}
+    | power:p
+        {:
+            if (debug) System.out.println("\t --> Regla term (d)");
+            RESULT = p;
+        :}
+    ;
+
+power ::=
+      primary:p
+        {:
+            if (debug) System.out.println("\t --> Regla power (a)");
+            RESULT = p;
+        :}
+    | primary:p POW power:q
+        {:
+            if (debug) System.out.println("\t --> Regla power (b)");
+            RESULT = new NodoOperacion((NodoBase)p, tipoOp.pot, (NodoBase)q);
+        :}
+    ;
+
+primary ::=
+      LPAREN exp:e RPAREN               {: RESULT = (NodoBase)e; :}
+    | ID:id                           {: RESULT = new NodoIdentificador(id); :}
+    | NUM:n                           {: RESULT = new NodoValor(Integer.parseInt(n)); :}
+    | ID:id LBRACKET exp:e RBRACKET   {: RESULT = new NodoIndice(id,(NodoBase)e); :}
+    ;
+
+param_list ::=
+      param_list:p COMMA param:q
+        {:
+            p.add(q);
+            RESULT = p;
+        :}
+    | param:q
+        {:
+            java.util.List<NodoParam> l = new java.util.ArrayList<>();
+            l.add(q);
+            RESULT = l;
+        :}
+;
+
+param ::=
+      ID:id
+        {:
+            RESULT = new NodoParam(id);
+        :}
+    | ID:id LBRACKET RBRACKET
+        {:
+            RESULT = new NodoParam(id,true);
+        :}
+;
+
+function_decl ::=
+      FUNCTION ID:id LPAREN param_list:plist RPAREN block:body
+        {:
+           RESULT = new NodoFuncionDecl(id, plist, body);
+        :}
+;
